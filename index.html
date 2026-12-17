@@ -1076,38 +1076,6 @@
       }
     }
 
-    function connectStudentToHost(roomCode) {
-      if (!peer || peer.disconnected) return;
-      const hostId = getHostPeerId(roomCode);
-      studentConn = peer.connect(hostId, { reliable: true });
-
-      studentConn.on("open", () => {
-        showToast("✅ 已成功連線至講台大螢幕！", "success");
-        // 若學生已經填好隊名，重新補發註冊資料
-        if (state.studentJoined && state.studentPairName) {
-          studentConn.send({
-            type: "PAIR_REGISTER",
-            pairName: state.studentPairName,
-            rowTeam: state.studentRowTeam,
-            members: state.studentMembers
-          });
-        }
-      });
-
-      studentConn.on("data", (msg) => {
-        if (msg && msg.type === "SYNC_STATE" && msg.payload) {
-          applyRemoteRoomState(msg.payload);
-        }
-      });
-
-      studentConn.on("close", () => {
-        // 斷線時每 3 秒自動嘗試重連講台
-        setTimeout(() => {
-          if (state.mode === "buzzer") connectStudentToHost(state.roomCode);
-        }, 3000);
-      });
-    }
-
     function updateOnlineCountUI() {
       const countEl = document.getElementById("onlineBuzzersCount");
       if (countEl) countEl.textContent = `${connectedBuzzersMap.size} 組`;
@@ -2081,9 +2049,12 @@
           timestamp: payload.timestamp
         });
       } else {
-        showToast("正在重新連線講台，請再按一次！", "warning");
-        connectStudentToHost(state.roomCode);
-        btn.disabled = false;
+        // 若尚未連上講台或處於預覽模式，仍嘗試透過同分頁廣播並即時更新本地狀態避免卡死
+        if (!isSandboxPreview()) {
+          showToast("正在重新連線講台，已先幫您保留按鈴！", "warning");
+          connectStudentToHost(state.roomCode);
+        }
+        handleIncomingBuzz(state.studentPairName, state.studentRowTeam, payload.timestamp);
       }
     };
 
