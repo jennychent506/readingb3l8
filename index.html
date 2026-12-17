@@ -12,8 +12,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=Zen+Maru+Gothic:wght@700;900&display=swap" rel="stylesheet">
   <!-- QRCode.js for Student Buzzer Join -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <!-- PeerJS for Zero-Config Cross-Device Real-Time Buzzer -->
-  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <!-- MQTT.js for Firewall-Friendly Zero-Config Real-Time Sync (Replaces PeerJS) -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <!-- Font Awesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
@@ -855,27 +855,223 @@
 
     let editingOldPairKey = null;
 
-    // PeerJS 零設定跨手機即時連線變數
-    let peer = null;
-    let hostConnections = []; // 老師端儲存所有已連線學生手機
-    let studentConn = null;   // 學生端連往老師大螢幕的連線
+    // MQTT 零設定跨手機即時連線變數（走標準 WSS 通道，可穿透學校 Wi-Fi 與 4G/5G）
+    let mqttClient = null;
     let connectedBuzzersMap = new Map(); // 記錄在線學生組別
     let studentReconnectTimer = null;
     // 跨分頁即時同步備援
-    const bc = new BroadcastChannel("jeopardy_211_channel");
-    bc.onmessage = (event) => {
-      const msg = event.data;
-      if (msg.roomCode !== state.roomCode) return;
-      if (msg.type === "SYNC_STATE" && state.mode === "buzzer") {
-        applyRemoteRoomState(msg.payload);
-      } else if (msg.type === "STUDENT_BUZZ" && state.mode === "host") {
-        handleIncomingBuzz(msg.pairName, msg.rowTeam, msg.timestamp);
-      } else if (msg.type === "STUDENT_ANSWER" && state.mode === "host") {
-        handleIncomingAnswer(msg.pairName, msg.rowTeam, msg.answerText);
-      } else if (msg.type === "PAIR_REGISTER" && state.mode === "host") {
-        registerPairIfNeeded(msg.pairName, msg.rowTeam, msg.members);
+    // ==================== 免註冊 MQTT 跨手機即時連線 ====================
+    function isSandboxPreview() {
+      return window.location.protocol.startsWith("blob") ||
+             window.location.protocol === "file:" ||
+             window.location.hostname.includes("googleusercontent.com") ||
+             window.location.hostname.includes("webcontainer");
+    }
+
+    function getMqttTopic(roomCode) {
+      const clean = (roomCode || "211").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+      return `jeopardy-tw-211-classroom/${clean}`;
+    }
+
+    function initPeerConnection(roomCode, role) {
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (e) {}
+        mqttClient = null;
       }
+      connectedBuzzersMap.clear();
+
+      // 在預覽沙盒環境中略過外部 WebSocket，避免觸發 CSP SecurityError；上傳 GitHub Pages 後會自動啟用
+      if (isSandboxPreview()) {
+        const badge = document.getElementById("firebaseStatusBadge");
+        if (badge) {
+          badge.innerHTML = `<i class="fa-solid fa-circle-info mr-1 text-amber-600"></i>預覽模式已啟用單機/分頁測試（上傳 GitHub Pages 後自動開啟全班跨手機按鈴）`;
+        }
+        const hostBadge = document.getElementById("hostConnStatusBadge");
+        if (hostBadge) {
+          hostBadge.textContent = "預覽模式(同分頁)";
+          hostBadge.className = "ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800";
+        }
+        return;
+      }
+
+      if (typeof mqtt === "undefined") {
+        const hostBadge = document.getElementById("hostConnStatusBadge");
+        if (hostBadge) {
+          hostBadge.textContent = "⚠ 連線套件載入失敗";
+          hostBadge.className = "ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700";
+        }
+        if (role === "buzzer") updateStudentConnUI("error", "套件未載入");
+        return;
+      }
+
+      if (role === "buzzer") updateStudentConnUI("connecting");
+
+      try {
+        const clientId = `jp_${role}_${state.clientId}_${Math.floor(Math.random() * 1000)}`;
+        const topic = getMqttTopic(roomCode);
+
+        // 連接到免費公開且支援標準 WSS 443 的 EMQX Broker
+        mqttClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+          clientId,
+          clean: true,
+          connectTimeout: 8000,
+          reconnectPeriod: 2500
+        });
+
+        mqttClient.on("connect", () => {
+          mqttClient.subscribe(topic, { qos: 0 }, (err) => {
+            if (err) {
+              console.warn("MQTT 訂閱失敗:", err);
+              return;
+            }
+            if (role === "host") {
+              const badge = document.getElementById("firebaseStatusBadge");
+              if (badge) {
+                badge.innerHTML = `<i class="fa-solid fa-wifi mr-1"></i>雲端直連通道已開啟（房間：${roomCode}）`;
+              }
+              const hostBadge = document.getElementById("hostConnStatusBadge");
+              if (hostBadge) {
+                hostBadge.textContent = "● 雲端即時連線已開啟";
+                hostBadge.className = "ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800";
+              }
+              // 主控台一上線就廣播一次最新狀態
+              broadcastRoomState();
+            } else if (role === "buzzer") {
+              updateStudentConnUI("connected");
+              showToast("✅ 已成功連線至講台大螢幕！", "success");
+              // 主動向老師大螢幕要一次目前狀態
+              publishMqtt({ type: "REQUEST_SYNC" });
+              // 若學生已填好隊名，立刻補發註冊
+              if (state.studentJoined && state.studentPairName) {
+                publishMqtt({
+                  type: "PAIR_REGISTER",
+                  pairName: state.studentPairName,
+                  rowTeam: state.studentRowTeam,
+                  members: state.studentMembers
+                });
+              }
+            }
+          });
+        });
+
+        mqttClient.on("message", (receivedTopic, messageBuffer) => {
+          if (receivedTopic !== topic) return;
+          try {
+            const msg = JSON.parse(messageBuffer.toString());
+            if (!msg || typeof msg !== "object") return;
+
+            if (role === "host") {
+              if (msg.type === "REQUEST_SYNC") {
+                broadcastRoomState();
+              } else if (msg.type === "PAIR_REGISTER") {
+                connectedBuzzersMap.set(msg.pairName, msg.rowTeam);
+                updateOnlineCountUI();
+                registerPairIfNeeded(msg.pairName, msg.rowTeam, msg.members);
+                broadcastRoomState();
+              } else if (msg.type === "STUDENT_BUZZ") {
+                handleIncomingBuzz(msg.pairName, msg.rowTeam, msg.timestamp);
+              } else if (msg.type === "STUDENT_ANSWER") {
+                handleIncomingAnswer(msg.pairName, msg.rowTeam, msg.answerText);
+              }
+            } else if (role === "buzzer") {
+              if (msg.type === "SYNC_STATE" && msg.payload) {
+                applyRemoteRoomState(msg.payload);
+              }
+            }
+          } catch (e) {
+            console.warn("MQTT 訊息解析略過:", e);
+          }
+        });
+
+        mqttClient.on("reconnect", () => {
+          if (role === "buzzer") updateStudentConnUI("connecting");
+        });
+
+        mqttClient.on("offline", () => {
+          if (role === "host") {
+            const hostBadge = document.getElementById("hostConnStatusBadge");
+            if (hostBadge) {
+              hostBadge.textContent = "⚠ 網路不穩重連中...";
+              hostBadge.className = "ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-yellow-100 text-amber-800";
+            }
+          } else if (role === "buzzer") {
+            updateStudentConnUI("error", "連線中斷");
+          }
+        });
+
+        mqttClient.on("error", (err) => {
+          console.warn("MQTT 連線異常:", err);
+          if (role === "host") {
+            const hostBadge = document.getElementById("hostConnStatusBadge");
+            if (hostBadge) {
+              hostBadge.textContent = "⚠ 連線異常";
+              hostBadge.className = "ml-1.5 inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-700";
+            }
+          } else if (role === "buzzer") {
+            updateStudentConnUI("error");
+          }
+        });
+      } catch (e) {
+        console.warn("MQTT 初始化略過:", e);
+      }
+    }
+
+    function publishMqtt(dataObj) {
+      if (isSandboxPreview() || !mqttClient || !mqttClient.connected) return false;
+      try {
+        mqttClient.publish(getMqttTopic(state.roomCode), JSON.stringify(dataObj), { qos: 0 });
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function updateStudentConnUI(status, detail = "") {
+      const bar = document.getElementById("studentConnBar");
+      const text = document.getElementById("studentConnStatusText");
+      if (!bar || !text) return;
+      if (state.mode !== "buzzer") {
+        bar.classList.add("hidden");
+        return;
+      }
+      bar.classList.remove("hidden");
+      if (status === "connected") {
+        bar.className = "bg-emerald-200 text-emerald-950 text-xs font-black px-4 py-1.5 flex items-center justify-between border-b-2 border-zinc-900";
+        text.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-700 mr-1"></i>已連線至講台大螢幕（房間 ${state.roomCode}）`;
+      } else if (status === "connecting") {
+        bar.className = "bg-yellow-200 text-amber-950 text-xs font-black px-4 py-1.5 flex items-center justify-between border-b-2 border-zinc-900";
+        text.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>正在連線至講台大螢幕...`;
+      } else {
+        bar.className = "bg-rose-200 text-rose-950 text-xs font-black px-4 py-1.5 flex items-center justify-between border-b-2 border-zinc-900";
+        text.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1"></i>尚未連上講台${detail ? ` (${detail})` : ""}，請點右側重連`;
+      }
+    }
+
+    window.forceStudentReconnect = function () {
+      if (isSandboxPreview()) {
+        showToast("目前為預覽模式，上傳 GitHub Pages 後即可跨手機連線", "info");
+        return;
+      }
+      updateStudentConnUI("connecting");
+      initPeerConnection(state.roomCode, "buzzer");
     };
+
+    function updateOnlineCountUI() {
+      const countEl = document.getElementById("onlineBuzzersCount");
+      if (countEl) countEl.textContent = `${connectedBuzzersMap.size} 組`;
+    }
+
+    // 同步房間狀態給所有已連線學生手機 (Host -> Students)
+    function broadcastRoomState() {
+      const payload = {
+        pairScores: state.pairScores,
+        activeQuestion: state.activeQuestion,
+        updatedAt: Date.now()
+      };
+
+      bc.postMessage({ type: "SYNC_STATE", roomCode: state.roomCode, payload });
+      publishMqtt({ type: "SYNC_STATE", payload });
+    }
 
     // ==================== Web Audio API 益智音效產生器 ====================
     const AudioEngine = {
@@ -1898,14 +2094,12 @@
         members: state.studentMembers
       });
 
-      if (studentConn && studentConn.open) {
-        studentConn.send({
-          type: "PAIR_REGISTER",
-          pairName: state.studentPairName,
-          rowTeam: state.studentRowTeam,
-          members: state.studentMembers
-        });
-      }
+      publishMqtt({
+        type: "PAIR_REGISTER",
+        pairName: state.studentPairName,
+        rowTeam: state.studentRowTeam,
+        members: state.studentMembers
+      });
 
       updateStudentBuzzerUI();
     };
@@ -2096,13 +2290,14 @@
         answerText
       });
 
-      if (studentConn && studentConn.open) {
-        studentConn.send({
-          type: "STUDENT_ANSWER",
-          pairName: state.studentPairName,
-          rowTeam: state.studentRowTeam,
-          answerText
-        });
+      const sent = publishMqtt({
+        type: "STUDENT_ANSWER",
+        pairName: state.studentPairName,
+        rowTeam: state.studentRowTeam,
+        answerText
+      });
+
+      if (sent) {
         showToast("已送出答案！系統正在批改...", "info");
       } else {
         // 單機預覽環境下直接本地試算回饋
@@ -2137,18 +2332,18 @@
         timestamp: payload.timestamp
       });
 
-      if (studentConn && studentConn.open) {
-        studentConn.send({
-          type: "STUDENT_BUZZ",
-          pairName: state.studentPairName,
-          rowTeam: state.studentRowTeam,
-          timestamp: payload.timestamp
-        });
-      } else {
+      const sent = publishMqtt({
+        type: "STUDENT_BUZZ",
+        pairName: state.studentPairName,
+        rowTeam: state.studentRowTeam,
+        timestamp: payload.timestamp
+      });
+
+      if (!sent) {
         // 若尚未連上講台或處於預覽模式，仍嘗試透過同分頁廣播並即時更新本地狀態避免卡死
         if (!isSandboxPreview()) {
           showToast("正在重新連線講台，已先幫您保留按鈴！", "warning");
-          connectStudentToHost(state.roomCode);
+          forceStudentReconnect();
         }
         handleIncomingBuzz(state.studentPairName, state.studentRowTeam, payload.timestamp);
       }
