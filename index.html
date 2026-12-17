@@ -827,15 +827,8 @@
       roomCode: "211",
       soundEnabled: true,
       questions: JSON.parse(JSON.stringify(SAMPLE_QUESTIONS)),
-      // 兩人一組積分字典：{ "象牙守護隊": { score: 0, rowTeam: "第一排", members: "05&12" } }
-      pairScores: {
-        "第 1 組": { score: 0, rowTeam: "第一排", members: "" },
-        "第 2 組": { score: 0, rowTeam: "第二排", members: "" },
-        "第 3 組": { score: 0, rowTeam: "第三排", members: "" },
-        "第 4 組": { score: 0, rowTeam: "第四排", members: "" },
-        "第 5 組": { score: 0, rowTeam: "第五排", members: "" },
-        "第 6 組": { score: 0, rowTeam: "第六排", members: "" }
-      },
+      // 兩人一組積分字典（由學生登入或老師手動新增，不再預設第 1~6 組）
+      pairScores: {},
       // 當前開啟的題目狀態
       // buzzQueue: [{ pairName, rowTeam, rank, timestamp, failed }] (最多記錄前 5 組搶答)
       activeQuestion: null,
@@ -1396,15 +1389,15 @@
       grid.innerHTML = "";
 
       const entries = Object.entries(state.pairScores);
-      const maxScore = entries.length > 0 ? Math.max(...entries.map(([, v]) => v.score)) : 0;
-
-      entries.forEach(([pairName, info], idx) => {
-        const score = info.score || 0;
-        const color = TEAM_COLORS[idx % TEAM_COLORS.length];
-        const isLeader = maxScore > 0 && score === maxScore;
-        const safeName = pairName.replace(/'/g, "\\'");
-
-        const card = document.createElement("div");
+      if (entries.length === 0) {
+        grid.innerHTML = `
+          <div class="w-full py-2.5 text-center text-xs sm:text-sm font-bold text-zinc-400">
+            <i class="fa-solid fa-users mr-1.5 text-yellow-300"></i>目前尚無小組加入，等待學生掃描 QR Code 登入取名（或點右上角「+ 手動新增小組」）
+          </div>
+        `;
+        return;
+      }
+      const maxScore = Math.max(...entries.map(([, v]) => v.score));
         card.className = `min-w-[175px] sm:min-w-[195px] bg-zinc-800 border-2 ${isLeader ? "border-yellow-300 ring-2 ring-yellow-300/50" : "border-zinc-700"} rounded-2xl p-2 flex items-center justify-between shrink-0`;
 
         card.innerHTML = `
