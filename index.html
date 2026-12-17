@@ -498,6 +498,10 @@
             </div>
             <!-- 老師端手動代按搶答（下拉選單） -->
             <div class="flex items-center gap-1.5">
+              <button onclick="forceStartBuzzerRound()"
+                class="bg-rose-500 hover:bg-rose-400 text-white text-xs font-black px-3 py-1.5 rounded-lg neo-box-sm flex items-center gap-1">
+                <i class="fa-solid fa-play"></i> 開始搶答 / 同步題目
+              </button>
               <select id="manualPairSelect" class="bg-white border-2 border-zinc-900 rounded-lg px-2 py-1 text-xs font-black text-zinc-900">
                 <option value="">選擇小組代按...</option>
               </select>
@@ -1569,6 +1573,13 @@
       const pairName = document.getElementById("manualPairSelect").value;
       if (!pairName || !state.pairScores[pairName]) return;
       handleIncomingBuzz(pairName, state.pairScores[pairName].rowTeam, Date.now());
+    };
+
+    window.forceStartBuzzerRound = async function () {
+      if (!state.activeQuestion) return;
+      AudioEngine.playOpenQuestion();
+      await broadcastRoomState();
+      showToast("📢 已強制同步題目給全班手機，開始搶答！", "success");
     };
 
     // 處理學生搶答訊號（前 5 名搶答順位排隊）
