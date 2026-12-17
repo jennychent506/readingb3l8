@@ -989,7 +989,15 @@
       try {
         if (role === "host") {
           const hostId = getHostPeerId(roomCode);
-          peer = new Peer(hostId, { debug: 0 });
+          peer = new Peer(hostId, {
+            debug: 0,
+            config: {
+              iceServers: [
+                { urls: "stun:stun.l.google.com:19302" },
+                { urls: "stun:stun1.l.google.com:19302" }
+              ]
+            }
+          });
 
           peer.on("open", () => {
             const badge = document.getElementById("firebaseStatusBadge");
@@ -1059,7 +1067,15 @@
           });
         } else if (role === "buzzer") {
           updateStudentConnUI("connecting");
-          peer = new Peer({ debug: 0 });
+          peer = new Peer({
+            debug: 0,
+            config: {
+              iceServers: [
+                { urls: "stun:stun.l.google.com:19302" },
+                { urls: "stun:stun1.l.google.com:19302" }
+              ]
+            }
+          });
           peer.on("open", () => {
             connectStudentToHost(roomCode);
           });
@@ -1146,42 +1162,6 @@
       } catch (e) {
         console.warn("學生端連線略過:", e);
         updateStudentConnUI("error");
-      }
-    }
-
-    function connectStudentToHost(roomCode) {
-      if (isSandboxPreview() || !peer || peer.disconnected) return;
-      try {
-        const hostId = getHostPeerId(roomCode);
-        studentConn = peer.connect(hostId, { reliable: true });
-
-        studentConn.on("open", () => {
-          showToast("✅ 已成功連線至講台大螢幕！", "success");
-          // 若學生已經填好隊名，重新補發註冊資料
-          if (state.studentJoined && state.studentPairName) {
-            studentConn.send({
-              type: "PAIR_REGISTER",
-              pairName: state.studentPairName,
-              rowTeam: state.studentRowTeam,
-              members: state.studentMembers
-            });
-          }
-        });
-
-        studentConn.on("data", (msg) => {
-          if (msg && msg.type === "SYNC_STATE" && msg.payload) {
-            applyRemoteRoomState(msg.payload);
-          }
-        });
-
-        studentConn.on("close", () => {
-          // 斷線時每 3 秒自動嘗試重連講台
-          setTimeout(() => {
-            if (state.mode === "buzzer") connectStudentToHost(state.roomCode);
-          }, 3000);
-        });
-      } catch (e) {
-        console.warn("學生端連線略過:", e);
       }
     }
 
