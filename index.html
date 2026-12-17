@@ -1398,6 +1398,15 @@
         return;
       }
       const maxScore = Math.max(...entries.map(([, v]) => v.score));
+
+      entries.forEach(([pairName, info], idx) => {
+        const score = info.score || 0;
+        const rowIdx = Math.max(0, TEAMS.indexOf(info.rowTeam));
+        const color = TEAM_COLORS[rowIdx % TEAM_COLORS.length];
+        const isLeader = maxScore > 0 && score === maxScore;
+        const safeName = pairName.replace(/'/g, "\\'");
+
+        const card = document.createElement("div");
         card.className = `min-w-[175px] sm:min-w-[195px] bg-zinc-800 border-2 ${isLeader ? "border-yellow-300 ring-2 ring-yellow-300/50" : "border-zinc-700"} rounded-2xl p-2 flex items-center justify-between shrink-0`;
 
         card.innerHTML = `
@@ -1793,7 +1802,10 @@
     function renderStudentTeamButtons() {
       const container = document.getElementById("studentTeamButtons");
       container.innerHTML = "";
-      TEAMS.forEach((team, idx) => {
+      // 排列方式：最右邊是第一排（由右至左：第三排、第二排、第一排 / 第六排、第五排、第四排）
+      const orderedTeams = ["第三排", "第二排", "第一排", "第六排", "第五排", "第四排"];
+      orderedTeams.forEach((team) => {
+        const idx = TEAMS.indexOf(team);
         const color = TEAM_COLORS[idx % TEAM_COLORS.length];
         const isSelected = state.studentRowTeam === team;
         const btn = document.createElement("button");
