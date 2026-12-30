@@ -366,7 +366,7 @@
         </div>
 
         <label class="block text-sm font-black text-zinc-800 mb-1.5">
-          3. 選擇你們坐哪一排（該排出題時自動迴避） <span class="text-rose-500">*</span>
+          3. 選擇你們坐哪一排 <span class="text-rose-500">*</span>
         </label>
         <div class="grid grid-cols-3 gap-2 mb-5" id="studentTeamButtons">
           <!-- 第一排～第六排按鈕由 JS 生成 -->
@@ -473,10 +473,10 @@
           </span>
         </div>
 
-        <!-- 出題組別迴避警示牌 -->
-        <div class="bg-rose-500 text-white border-2 border-zinc-900 px-3.5 py-1.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 shadow-sm">
-          <i class="fa-solid fa-ban text-yellow-300"></i>
-          <span>出題排別：<span id="modalAuthorTeam" class="underline decoration-yellow-300 decoration-2">第一排</span>（<span id="modalAuthorName">王小明</span>）本題迴避</span>
+        <!-- 出題組別標示 -->
+        <div class="bg-amber-400 text-zinc-900 border-2 border-zinc-900 px-3.5 py-1.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 shadow-sm">
+          <i class="fa-solid fa-pen-nib text-blue-700"></i>
+          <span>出題排別：<span id="modalAuthorTeam" class="underline decoration-blue-700 decoration-2">第一排</span>（<span id="modalAuthorName">王小明</span>）全班皆可搶答</span>
         </div>
       </div>
 
@@ -501,7 +501,7 @@
             <div class="flex items-center gap-2.5">
               <span class="w-3.5 h-3.5 rounded-full bg-emerald-500 animate-ping"></span>
               <h4 class="font-display font-black text-base sm:text-lg text-zinc-900">
-                前 5 名搶答順位（搶進前五名答對額外 <span class="text-rose-600 underline">+50 分</span>！<span id="modalAvoidReminder">第一排</span>自動迴避）
+                前 5 名搶答順位（搶進前五名答對額外 <span class="text-rose-600 underline">+50 分</span>！全班皆可搶答）
               </h4>
             </div>
             <!-- 老師端手動代按搶答（下拉選單） -->
@@ -746,7 +746,7 @@
             class="w-full bg-zinc-50 border-2 border-zinc-900 rounded-xl px-3.5 py-2 text-sm font-bold focus:outline-none focus:ring-4 focus:ring-yellow-300" />
         </div>
         <div>
-          <label class="block text-xs font-black text-zinc-700 mb-1">所屬排別（出題迴避依據）</label>
+          <label class="block text-xs font-black text-zinc-700 mb-1">所屬排別</label>
           <select id="editPairRowSelect" class="w-full bg-white border-2 border-zinc-900 rounded-xl px-3.5 py-2 text-sm font-black">
             <option value="第一排">第一排</option>
             <option value="第二排">第二排</option>
@@ -1296,10 +1296,16 @@
       const doneQ = state.questions.filter(q => q.completed).length;
       document.getElementById("questionProgressText").textContent = `${doneQ} / ${totalQ} 題已完成`;
 
-      RANGES.forEach((rangeName, colIdx) => {
-        // 篩選此段落的題目，並依照分數由低到高排序 (100 -> 200 -> 300)
+      // 216 班為「單字/片語」題型，依出題排別分 6 欄；211/208 班依課文段落 Line 1~42 分 6 欄
+      const isVocabMode = state.roomCode === "216";
+      const columns = isVocabMode ? TEAMS : RANGES;
+
+      columns.forEach((colTitle, colIdx) => {
         const colQuestions = state.questions
-          .filter(q => normalizeRange(q.range) === rangeName)
+          .filter(q => isVocabMode
+            ? normalizeTeam(q.team) === colTitle
+            : normalizeRange(q.range) === colTitle
+          )
           .sort((a, b) => a.points - b.points);
 
         const colEl = document.createElement("div");
@@ -1317,8 +1323,10 @@
 
         colEl.innerHTML = `
           <div class="${headerColors[colIdx % headerColors.length]} rounded-2xl neo-box p-3.5 text-center">
-            <div class="text-[11px] font-black uppercase tracking-widest opacity-80">PARAGRAPH ${colIdx + 1}</div>
-            <h2 class="font-display text-xl sm:text-2xl font-black tracking-tight">${rangeName}</h2>
+            <div class="text-[11px] font-black uppercase tracking-widest opacity-80">
+              ${isVocabMode ? `TEAM ${colIdx + 1} 單字/片語` : `PARAGRAPH ${colIdx + 1}`}
+            </div>
+            <h2 class="font-display text-xl sm:text-2xl font-black tracking-tight">${colTitle}</h2>
             <div class="text-xs font-bold mt-1 opacity-90">共 ${colQuestions.length} 題</div>
           </div>
         `;
@@ -1330,7 +1338,7 @@
         if (colQuestions.length === 0) {
           cardsWrapper.innerHTML = `
             <div class="bg-white/60 border-2 border-dashed border-zinc-400 rounded-2xl p-6 text-center text-zinc-400 font-bold text-sm">
-              尚無此範圍題目
+              ${isVocabMode ? "此排尚未出題" : "尚無此範圍題目"}
             </div>
           `;
         } else {
@@ -1347,10 +1355,11 @@
               cardStyle = "bg-orange-400 hover:bg-orange-300 text-zinc-900";
             }
 
-            // 題目類型色彩標籤
+            // 題目類型色彩標籤（同時支援課文題與 216 單字/片語題）
             let catBadgeColor = "bg-purple-600 text-white";
             if (q.category.includes("翻譯")) catBadgeColor = "bg-indigo-600 text-white";
-            else if (q.category.includes("選擇")) catBadgeColor = "bg-emerald-600 text-white";
+            else if (q.category.includes("詞性") || q.category.includes("填空")) catBadgeColor = "bg-pink-600 text-white";
+            else if (q.category.includes("搭配") || q.category.includes("選擇")) catBadgeColor = "bg-emerald-600 text-white";
             else if (q.category.includes("是非")) catBadgeColor = "bg-pink-600 text-white";
 
             if (isDone) {
@@ -1362,10 +1371,15 @@
             btn.className = `${cardStyle} w-full rounded-2xl neo-box ${isDone ? "" : "neo-btn"} p-3.5 text-center flex flex-col items-center justify-center relative group`;
             btn.onclick = () => openQuestion(q.id);
 
+            // 216 班卡片右上角改顯示「單字 / 片語」範圍標籤
+            const topRightBadge = isVocabMode
+              ? `<span class="bg-zinc-900 text-yellow-300 px-2 py-0.5 rounded-md text-[11px] font-black">${q.range || "單字"}</span>`
+              : `<span class="opacity-75 truncate max-w-[95px]"><i class="fa-solid fa-user-pen mr-1"></i>${q.team}</span>`;
+
             btn.innerHTML = `
               <div class="w-full flex items-center justify-between text-xs font-black mb-1">
                 <span class="${diffBadge} px-2 py-0.5 rounded-md border border-zinc-900/30">${q.difficulty || "適中"}</span>
-                <span class="opacity-75 truncate max-w-[95px]"><i class="fa-solid fa-user-pen mr-1"></i>${q.team}</span>
+                ${topRightBadge}
               </div>
               <div class="font-display text-3xl sm:text-4xl font-black tracking-tight my-1 ${isDone ? "line-through" : ""}">
                 ${q.points}
@@ -1540,13 +1554,11 @@
       document.getElementById("modalAuthorName").textContent = aq.author;
       document.getElementById("modalQuestionText").textContent = aq.question;
       document.getElementById("modalAnswerText").textContent = aq.answer;
-      document.getElementById("modalAvoidReminder").textContent = aq.team;
 
-      // 更新手動代按搶答下拉選單（排除出題排別與已在佇列中的小組）
+      // 更新手動代按搶答下拉選單（開放全班皆可代按，僅排除已在佇列中的小組）
       const selectEl = document.getElementById("manualPairSelect");
       selectEl.innerHTML = `<option value="">選擇小組代按...</option>`;
       Object.entries(state.pairScores).forEach(([pairName, info]) => {
-        if (info.rowTeam === aq.team) return; // 迴避出題排別
         if (aq.buzzQueue.some(b => b.pairName === pairName)) return;
         const opt = document.createElement("option");
         opt.value = pairName;
@@ -1631,9 +1643,7 @@
     async function handleIncomingBuzz(pairName, rowTeam) {
       const aq = state.activeQuestion;
       if (!aq || !pairName) return;
-      // 1. 檢查是否為出題排別迴避
-      if (rowTeam === aq.team) return;
-      // 2. 檢查是否已滿 5 組或該組已在佇列中
+      // 檢查是否已滿 5 組或該組已在佇列中（已開放出題排別皆可搶答）
       if (aq.buzzQueue.length >= 5) return;
       if (aq.buzzQueue.some(b => b.pairName === pairName)) return;
 
@@ -1686,7 +1696,6 @@
     async function handleIncomingAnswer(pairName, rowTeam, answerText) {
       const aq = state.activeQuestion;
       if (!aq || !pairName || !answerText) return;
-      if (rowTeam === aq.team) return; // 出題排別迴避
 
       registerPairIfNeeded(pairName, rowTeam);
 
@@ -1927,18 +1936,7 @@
       qMeta.textContent = `${aq.range} ｜ ${aq.points} 分 ｜ 出題：${aq.team}`;
       qText.textContent = aq.question;
 
-      // 2. 出題排別迴避鎖定！
-      if (aq.team === state.studentRowTeam) {
-        btn.disabled = true;
-        btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-amber-200 text-amber-900 buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
-        icon.className = "fa-solid fa-lock text-5xl sm:text-6xl mb-3 text-amber-700";
-        mainText.textContent = "出題排別迴避";
-        subText.textContent = `本題由${aq.team}出題，本回合不搶答 🔒`;
-        ansPanel.classList.add("hidden");
-        return;
-      }
-
-      // 顯示作答區並依題型顯示快捷選項
+      // 顯示作答區並依題型顯示快捷選項（已開放出題排別皆可搶答與作答）
       ansPanel.classList.remove("hidden");
       if (aq.category.includes("是非")) {
         quickBtns.classList.remove("hidden");
@@ -2040,7 +2038,7 @@
 
     window.submitStudentAnswer = async function () {
       const aq = state.activeQuestion;
-      if (!aq || aq.team === state.studentRowTeam) return;
+      if (!aq) return;
 
       const input = document.getElementById("studentAnswerInput");
       const answerText = (input.value || "").trim();
@@ -2075,7 +2073,6 @@
     window.pressBuzzer = async function () {
       const aq = state.activeQuestion;
       if (!aq) return;
-      if (aq.team === state.studentRowTeam) return;
       if ((aq.buzzQueue || []).length >= 5) return;
       if ((aq.buzzQueue || []).some(b => b.pairName === state.studentPairName)) return;
 
@@ -2284,10 +2281,13 @@
 
     function normalizeRange(raw) {
       const cleaned = raw.replace(/\s+/g, "").toLowerCase();
+      // 216 班單字 / 片語範圍直接保留
+      if (cleaned.includes("單字")) return "單字";
+      if (cleaned.includes("片語")) return "片語";
       for (const r of RANGES) {
         if (cleaned.includes(r.replace(/\s+/g, "").toLowerCase())) return r;
       }
-      return RANGES[0];
+      return state.roomCode === "216" ? (raw.trim() || "單字") : RANGES[0];
     }
 
     function normalizeTeam(raw) {
