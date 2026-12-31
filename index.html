@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>[211 / 208 / 216] 課文出題大挑戰 Jeopardy</title>
+  <title>出題搶答大挑戰 Jeopardy</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts: Noto Sans TC & Zen Maru Gothic -->
@@ -131,10 +131,10 @@
         <i class="fa-solid fa-bolt mr-1.5 text-rose-600"></i>課堂即時互動搶答系統
       </div>
       <h1 id="landingMainTitle" class="font-display text-3xl sm:text-5xl font-black tracking-tight text-zinc-900 mb-3">
-        課文出題大挑戰 Jeopardy
+        出題搶答大挑戰
       </h1>
       <p class="text-zinc-600 font-bold text-base sm:text-lg mb-6">
-        學生分組出題 × Google Sheet 題庫 × 手機即時按鈴搶答
+        學生分組出題 × Google Sheet 題庫 × 手機即時搶答
       </p>
 
       <!-- 三個班級快速一鍵切換與房間代碼設定 -->
@@ -216,7 +216,7 @@
           </button>
           <div>
             <div class="flex items-center gap-2">
-              <h1 id="hostMainTitle" class="font-display text-xl sm:text-2xl font-black text-zinc-900">[211] 課文出題大挑戰</h1>
+              <h1 id="hostMainTitle" class="font-display text-xl sm:text-2xl font-black text-zinc-900">[211] 出題搶答大挑戰</h1>
               <span class="bg-yellow-300 border-2 border-zinc-900 px-2.5 py-0.5 rounded-lg text-xs sm:text-sm font-black">
                 房間：<span id="hostRoomDisplay">211</span>
               </span>
@@ -1177,7 +1177,7 @@
       state.roomCode = classCode;
       document.getElementById("landingRoomInput").value = classCode;
       document.getElementById("hostRoomDisplay").textContent = classCode;
-      document.getElementById("hostMainTitle").textContent = `[${classCode}] 課文出題大挑戰`;
+      document.getElementById("hostMainTitle").textContent = `[${classCode}] 出題搶答大挑戰`;
       updateHostClassTabs(classCode);
       initPeerConnection(classCode, "host");
 
@@ -1248,7 +1248,7 @@
       if (targetMode === "host") {
         document.getElementById("hostView").classList.remove("hidden");
         document.getElementById("hostRoomDisplay").textContent = state.roomCode;
-        document.getElementById("hostMainTitle").textContent = `[${state.roomCode}] 課文出題大挑戰`;
+        document.getElementById("hostMainTitle").textContent = `[${state.roomCode}] 出題搶答大挑戰`;
         updateHostClassTabs(state.roomCode);
 
         // 若房間代碼是 211 / 208 / 216，自動抓取對應 Google Sheet 最新題庫！
@@ -1296,9 +1296,9 @@
       const doneQ = state.questions.filter(q => q.completed).length;
       document.getElementById("questionProgressText").textContent = `${doneQ} / ${totalQ} 題已完成`;
 
-      // 216 班為「單字/片語」題型，依出題排別分 6 欄；211/208 班依課文段落 Line 1~42 分 6 欄
-      const isVocabMode = state.roomCode === "216";
-      const columns = isVocabMode ? TEAMS : RANGES;
+      // 全部班級（211、208、216）統一採用「單字/片語」通用看板模式，依出題排別分 6 欄
+      const isVocabMode = true;
+      const columns = TEAMS;
 
       columns.forEach((colTitle, colIdx) => {
         const colQuestions = state.questions
@@ -1692,42 +1692,45 @@
       return false;
     }
 
-    // 處理學生端送出作答（自動對答案＋自動加分）
+    // 處理學生端送出作答（自動對答案＋自動加分，第 6 名以後也可作答拿基本分）
     async function handleIncomingAnswer(pairName, rowTeam, answerText) {
       const aq = state.activeQuestion;
       if (!aq || !pairName || !answerText) return;
 
       registerPairIfNeeded(pairName, rowTeam);
 
-      // 若該組尚未按鈴，但直接送出答案，在未滿 5 組時自動幫他補進搶答佇列
-      let entry = aq.buzzQueue.find(b => b.pairName === pairName);
-      if (!entry && aq.buzzQueue.length < 5) {
-        entry = {
-          pairName,
-          rowTeam,
-          rank: aq.buzzQueue.length + 1,
-          failed: false
-        };
-        aq.buzzQueue.push(entry);
+      if (!aq.allAnswers) aq.allAnswers = {};
+      if (aq.allAnswers[pairName]?.scored) return;
+
+      const entry = aq.buzzQueue.find(b => b.pairName === pairName);
+      const hasSpeedBonus = !!entry; // 有搶進前 5 名才多 +50 分
+      const isCorrect = checkAnswerMatch(answerText, aq.answer);
+
+      if (entry) {
+        entry.submittedAnswer = answerText;
+        entry.isCorrect = isCorrect;
       }
 
-      if (!entry) return;
-      entry.submittedAnswer = answerText;
-
-      const isCorrect = checkAnswerMatch(answerText, aq.answer);
-      entry.isCorrect = isCorrect;
+      aq.allAnswers[pairName] = {
+        pairName,
+        rowTeam,
+        submittedAnswer: answerText,
+        isCorrect,
+        hasSpeedBonus,
+        scored: false
+      };
 
       if (isCorrect) {
-        if (!entry.scored) {
-          entry.scored = true;
-          const totalPts = aq.points + 50; // 題目分數 + 前五搶答獎勵 50 分
-          state.pairScores[pairName].score += totalPts;
-          AudioEngine.playCorrect();
-          showToast(`🎯 ${pairName} 作答正確「${answerText}」！自動加 +${totalPts} 分（含 +50 獎勵）`, "success");
-          renderScoreboard();
-        }
+        aq.allAnswers[pairName].scored = true;
+        if (entry) entry.scored = true;
+        const totalPts = aq.points + (hasSpeedBonus ? 50 : 0);
+        state.pairScores[pairName].score += totalPts;
+        AudioEngine.playCorrect();
+        const bonusText = hasSpeedBonus ? "（含前五 +50 獎勵）" : "（基本分）";
+        showToast(`🎯 ${pairName} 作答正確「${answerText}」！自動加 +${totalPts} 分${bonusText}`, "success");
+        renderScoreboard();
       } else {
-        entry.failed = true;
+        if (entry) entry.failed = true;
         AudioEngine.playWrong();
         showToast(`❌ ${pairName} 作答「${answerText}」答錯！`, "error");
       }
@@ -1958,8 +1961,21 @@
 
       // 3. 檢查本組是否已經搶進前 5 名佇列中
       const myQueueItem = (aq.buzzQueue || []).find(b => b.pairName === state.studentPairName);
+      const myGeneralAns = aq.allAnswers ? aq.allAnswers[state.studentPairName] : null;
       if (myQueueItem) {
         btn.disabled = true;
+        if (myQueueItem.failed) {
+          btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-zinc-300 text-zinc-600 buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
+          icon.className = "fa-solid fa-circle-xmark text-5xl sm:text-6xl mb-3 text-rose-500";
+          mainText.textContent = "本題答錯";
+          subText.textContent = `第 ${myQueueItem.rank} 順位作答結束`;
+        } else {
+          btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-emerald-500 text-white buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
+          icon.className = "fa-solid fa-trophy text-5xl sm:text-6xl mb-2 text-yellow-300";
+          mainText.textContent = `第 ${myQueueItem.rank} 順位！`;
+          subText.textContent = "搶答成功！請在下方作答 (+50 獎勵)";
+        }
+
         if (myQueueItem.submittedAnswer) {
           ansInput.value = myQueueItem.submittedAnswer;
           ansInput.disabled = true;
@@ -1968,7 +1984,7 @@
           if (myQueueItem.isCorrect) {
             ansBadge.textContent = "批改：答對 ✓";
             ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-500 text-white";
-            ansFeedback.textContent = `🎉 答對了！系統已自動加 +${aq.points + 50} 分（含前五搶答獎勵）`;
+            ansFeedback.textContent = `🎉 答對了！系統已自動加 +${aq.points + 50} 分（含前五 +50 獎勵）`;
             ansFeedback.className = "text-xs font-black mt-2 text-center py-1.5 rounded-lg bg-emerald-100 text-emerald-900";
           } else {
             ansBadge.textContent = "批改：答錯 ✗";
@@ -1980,37 +1996,43 @@
           ansInput.disabled = false;
           ansSubmitBtn.disabled = false;
           ansBadge.textContent = `第 ${myQueueItem.rank} 順位作答中`;
-          ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-yellow-300 text-zinc-900";
+          ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-yellow-200 text-amber-900";
           ansFeedback.classList.add("hidden");
-        }
-
-        if (myQueueItem.failed && !myQueueItem.submittedAnswer) {
-          btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-zinc-400 text-zinc-800 buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
-          icon.className = "fa-solid fa-xmark text-5xl sm:text-6xl mb-3";
-          mainText.textContent = "本題已作答";
-          subText.textContent = "等待下一題！";
-        } else {
-          const isTurnNow = (aq.buzzQueue || []).find(b => !b.failed)?.pairName === state.studentPairName;
-          btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-emerald-400 text-zinc-900 buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
-          icon.className = "fa-solid fa-medal text-5xl sm:text-6xl mb-3 text-yellow-200";
-          mainText.textContent = `第 ${myQueueItem.rank} 順位搶到！`;
-          subText.textContent = myQueueItem.submittedAnswer ? "已送出答案，系統批改完成！" : (isTurnNow ? "請在下方輸入答案送出！" : "已鎖定前五名 +50 資格，可直接作答！");
         }
         return;
       }
 
-      // 4. 前 5 名額滿
+      // 4. 前 5 名額滿：但仍開放第 6 名以後作答拿題目基本分！
       if ((aq.buzzQueue || []).length >= 5) {
         btn.disabled = true;
-        btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-zinc-300 text-zinc-700 buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
-        icon.className = "fa-solid fa-bell text-5xl sm:text-6xl mb-3 text-rose-500";
+        btn.className = "w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-amber-300 text-zinc-900 buzzer-giant flex flex-col items-center justify-center p-6 text-center select-none";
+        icon.className = "fa-solid fa-pen-to-square text-5xl sm:text-6xl mb-3 text-blue-700";
         mainText.textContent = "前 5 名已額滿";
-        subText.textContent = "下題手速要更快喔！";
-        ansInput.disabled = true;
-        ansSubmitBtn.disabled = true;
-        ansBadge.textContent = "已額滿";
-        ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-zinc-200 text-zinc-600";
-        ansFeedback.classList.add("hidden");
+        subText.textContent = "別放棄！下方仍可作答拿基本分";
+
+        if (myGeneralAns && myGeneralAns.submittedAnswer) {
+          ansInput.value = myGeneralAns.submittedAnswer;
+          ansInput.disabled = true;
+          ansSubmitBtn.disabled = true;
+          ansFeedback.classList.remove("hidden");
+          if (myGeneralAns.isCorrect) {
+            ansBadge.textContent = "批改：答對 ✓";
+            ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-500 text-white";
+            ansFeedback.textContent = `🎉 答對了！系統已自動加基本分 +${aq.points} 分`;
+            ansFeedback.className = "text-xs font-black mt-2 text-center py-1.5 rounded-lg bg-emerald-100 text-emerald-900";
+          } else {
+            ansBadge.textContent = "批改：答錯 ✗";
+            ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white";
+            ansFeedback.textContent = `❌ 答錯囉！你填寫的是：${myGeneralAns.submittedAnswer}`;
+            ansFeedback.className = "text-xs font-black mt-2 text-center py-1.5 rounded-lg bg-rose-100 text-rose-900";
+          }
+        } else {
+          ansInput.disabled = false;
+          ansSubmitBtn.disabled = false;
+          ansBadge.textContent = "可作答拿基本分";
+          ansBadge.className = "text-[11px] font-black px-2 py-0.5 rounded-full bg-blue-100 text-blue-800";
+          ansFeedback.classList.add("hidden");
+        }
         return;
       }
 
@@ -2281,13 +2303,13 @@
 
     function normalizeRange(raw) {
       const cleaned = raw.replace(/\s+/g, "").toLowerCase();
-      // 216 班單字 / 片語範圍直接保留
+      // 單字 / 片語範圍直接保留
       if (cleaned.includes("單字")) return "單字";
       if (cleaned.includes("片語")) return "片語";
       for (const r of RANGES) {
         if (cleaned.includes(r.replace(/\s+/g, "").toLowerCase())) return r;
       }
-      return state.roomCode === "216" ? (raw.trim() || "單字") : RANGES[0];
+      return raw.trim() || "單字";
     }
 
     function normalizeTeam(raw) {
